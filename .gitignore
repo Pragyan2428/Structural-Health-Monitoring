@@ -1,0 +1,22 @@
+# Arduino / PlatformIO
+.pio/
+.vscode/
+*.hex
+*.elf
+
+# Secrets
+.env
+*credentials*
+*secrets*
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Python (if used for analysis)
+__pycache__/
+*.pyc
+venv/
