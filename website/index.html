@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHM — Structural Health Monitoring | IoT Real-Time Defect Detection</title>
+  <meta name="description" content="IoT-based real-time structural health monitoring. ESP32 + strain, vibration, impact, displacement and temperature sensors — threshold alerts sent to admins with exact sensor location." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%234FE0C8'/><path d='M50 22 L76 32 V50 C76 66 65 76 50 82 C35 76 24 66 24 50 V32 Z' fill='%230B1016'/></svg>" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS (Play CDN — zero build step, works by just opening the file) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink:      '#0B1016',   // page background
+            panel:    '#10161E',   // card background
+            panel2:   '#151E28',   // raised background
+            line:     '#232E39',   // borders
+            fog:      '#ECF2F4',   // primary text
+            mist:     '#8B98A3',   // secondary text
+            mint:     '#4FE0C8',   // accent (cyan)
+            mintdim:  '#163B35',   // accent dim
+            danger:   '#FF6B6B',   // alert red
+            dangerdim:'#3A1515',
+          },
+          fontFamily: {
+            display: ['"Space Grotesk"', 'sans-serif'],
+            body:    ['Inter', 'sans-serif'],
+            mono:    ['"IBM Plex Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* ---------- custom bits that are easier in plain CSS ---------- */
+    .grid-bg {
+      background-image:
+        linear-gradient(to right,  rgba(35,46,57,.55) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(35,46,57,.55) 1px, transparent 1px);
+      background-size: 56px 56px;
+    }
+    .grid-mask {
+      -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 0%, black 15%, transparent 72%);
+      mask-image: radial-gradient(ellipse 75% 65% at 50% 0%, black 15%, transparent 72%);
+    }
+    .blink { animation: blink 1.7s ease-in-out infinite; }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+    @keyframes toastIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    .toast-in { animation: toastIn .3s ease; }
+
+    .reveal { opacity: 0; transform: translateY(20px); transition: opacity .7s ease, transform .7s ease; }
+    .reveal.on { opacity: 1; transform: none; }
+
+    canvas.spark { display: block; width: 100%; height: 100%; }
+
+    .feed::-webkit-scrollbar { width: 5px; }
+    .feed::-webkit-scrollbar-track { background: transparent; }
+    .feed::-webkit-scrollbar-thumb { background: #232E39; border-radius: 3px; }
+
+    ::selection { background: #163B35; color: #4FE0C8; }
+  </style>
+</head>
+
+<body class="bg-ink text-fog font-body antialiased overflow-x-hidden">
+
+  <!-- ============================================================ NAV -->
+  <nav class="fixed inset-x-0 top-0 z-50 border-b border-line/80 bg-ink/85 backdrop-blur-md">
+    <div class="mx-auto flex h-[68px] max-w-6xl items-center justify-between px-5 sm:px-8">
+      <a href="#top" class="flex items-center gap-2.5">
+        <span class="flex h-8 w-8 items-center justify-center rounded-md bg-mint/10 ring-1 ring-mint/40">
+          <svg class="h-4 w-4 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2 L20 5.5 V11 C20 16.5 16.6 19.8 12 22 C7.4 19.8 4 16.5 4 11 V5.5 Z"/>
+            <path d="M8.5 11.5 L11 14 L15.5 9"/>
+          </svg>
+        </span>
+        <span class="font-display text-[17px] font-bold tracking-tight">SHM<span class="text-mist font-mono text-xs font-normal"> · structural health</span></span>
+      </a>
+
+      <div class="hidden items-center gap-8 text-sm text-mist md:flex">
+        <a href="#about" class="hover:text-fog transition-colors">Overview</a>
+        <a href="#sensors" class="hover:text-fog transition-colors">Sensors</a>
+        <a href="#pipeline" class="hover:text-fog transition-colors">Pipeline</a>
+        <a href="#stack" class="hover:text-fog transition-colors">Stack</a>
+        <a href="#roadmap" class="hover:text-fog transition-colors">Roadmap</a>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring" target="_blank" rel="noopener"
+           class="hidden items-center gap-2 rounded-md border border-line px-4 py-2 text-[13px] text-fog transition-colors hover:border-mint/60 hover:text-mint sm:inline-flex">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-2.15c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.34.95.1-.74.4-1.25.72-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.68 5.38-5.24 5.66.41.35.77 1.05.77 2.12v3.14c0 .3.21.66.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          View repo
+        </a>
+        <!-- mobile menu button -->
+        <button id="menu-btn" aria-label="Open menu"
+                class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line text-fog md:hidden">
+          <svg id="menu-icon-open" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <svg id="menu-icon-close" class="hidden h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- mobile dropdown -->
+    <div id="mobile-menu" class="hidden border-t border-line bg-ink/95 px-5 pb-5 pt-3 backdrop-blur-md md:hidden">
+      <div class="flex flex-col gap-1 text-sm text-mist">
+        <a href="#about" class="mobile-link rounded-md px-3 py-2.5 hover:bg-panel hover:text-fog">Overview</a>
+        <a href="#sensors" class="mobile-link rounded-md px-3 py-2.5 hover:bg-panel hover:text-fog">Sensors</a>
+        <a href="#pipeline" class="mobile-link rounded-md px-3 py-2.5 hover:bg-panel hover:text-fog">Pipeline</a>
+        <a href="#stack" class="mobile-link rounded-md px-3 py-2.5 hover:bg-panel hover:text-fog">Stack</a>
+        <a href="#roadmap" class="mobile-link rounded-md px-3 py-2.5 hover:bg-panel hover:text-fog">Roadmap</a>
+        <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring" target="_blank" rel="noopener"
+           class="mobile-link mt-2 rounded-md border border-line px-3 py-2.5 text-center text-fog hover:border-mint/60 hover:text-mint">
+          View repo on GitHub
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main id="top">
+
+    <!-- ========================================================== HERO -->
+    <section class="relative overflow-hidden border-b border-line pb-20 pt-36 sm:pt-44">
+      <div class="grid-bg grid-mask absolute inset-0"></div>
+      <div class="absolute -top-40 left-1/2 h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-mint/[0.07] blur-[120px]"></div>
+
+      <div class="relative mx-auto max-w-6xl px-5 sm:px-8">
+        <div class="mx-auto max-w-3xl text-center">
+          <div class="reveal mb-7 inline-flex items-center gap-2.5 rounded-full border border-mint/25 bg-mint/[0.06] px-4 py-1.5 font-mono text-[11px] tracking-[0.14em] text-mint">
+            <span class="blink h-1.5 w-1.5 rounded-full bg-mint"></span>
+            IOT · REAL-TIME STRUCTURAL MONITORING
+          </div>
+
+          <h1 class="reveal font-display text-[40px] font-semibold leading-[1.08] tracking-tight sm:text-6xl">
+            Detect structural damage<br class="hidden sm:block" />
+            <span class="text-mint">before it becomes visible.</span>
+          </h1>
+
+          <p class="reveal mx-auto mt-6 max-w-xl text-[15px] leading-relaxed text-mist sm:text-[17px]">
+            An ESP32-powered IoT prototype that fuses strain, vibration, impact, displacement and
+            temperature readings — checks them against safe thresholds on-device, and alerts admins
+            with the exact sensor location within seconds.
+          </p>
+
+          <div class="reveal mt-9 flex flex-wrap items-center justify-center gap-3.5">
+            <a href="#live-demo" class="inline-flex items-center gap-2 rounded-md bg-mint px-6 py-3 text-sm font-semibold text-[#04231D] transition-transform hover:-translate-y-0.5">
+              Watch the live demo
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+            </a>
+            <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring" target="_blank" rel="noopener"
+               class="inline-flex items-center gap-2 rounded-md border border-line px-6 py-3 text-sm text-fog transition-colors hover:border-mist">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-2.15c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.34.95.1-.74.4-1.25.72-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.68 5.38-5.24 5.66.41.35.77 1.05.77 2.12v3.14c0 .3.21.66.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              View on GitHub
+            </a>
+          </div>
+        </div>
+
+        <!-- ============================================ LIVE DASHBOARD DEMO -->
+        <div id="live-demo" class="reveal mt-16 scroll-mt-28">
+          <div class="overflow-hidden rounded-xl border border-line bg-panel shadow-[0_40px_80px_-30px_rgba(0,0,0,0.7)]">
+
+            <!-- window chrome -->
+            <div class="flex items-center justify-between border-b border-line bg-panel2 px-4 py-3 sm:px-5">
+              <div class="flex items-center gap-2">
+                <span class="h-2.5 w-2.5 rounded-full bg-danger/70"></span>
+                <span class="h-2.5 w-2.5 rounded-full bg-amber-400/70"></span>
+                <span class="h-2.5 w-2.5 rounded-full bg-mint/70"></span>
+                <span class="ml-3 hidden font-mono text-[11px] text-mist sm:inline">shm-dashboard · live demo</span>
+              </div>
+              <div class="flex items-center gap-2.5 font-mono text-[11px]">
+                <span class="hidden items-center gap-1.5 rounded-full border border-mint/30 bg-mint/[0.07] px-2.5 py-1 text-mint sm:inline-flex">
+                  <span class="blink h-1.5 w-1.5 rounded-full bg-mint"></span>LIVE
+                </span>
+                <span class="text-mist">sync <span id="sync-time" class="text-fog">--:--:--</span></span>
+              </div>
+            </div>
+
+            <div class="grid gap-4 p-4 sm:p-5 lg:grid-cols-3">
+              <!-- sensor tiles -->
+              <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-2 lg:grid-cols-3">
+
+                <div class="sensor-tile rounded-lg border border-line bg-ink p-3.5" data-sensor="strain">
+                  <div class="flex items-center justify-between">
+                    <span class="font-mono text-[10px] tracking-wider text-mist">STRAIN</span>
+                    <span class="status-pill rounded-full border border-mint/30 bg-mint/[0.07] px-2 py-0.5 font-mono text-[9px] text-mint">NOMINAL</span>
+                  </div>
+                  <div class="mt-2.5 flex items-baseline gap-1.5">
+                    <span class="value font-mono text-xl font-medium text-fog">--</span>
+                    <span class="font-mono text-[11px] text-mist">με</span>
+                  </div>
+                  <canvas class="spark mt-2 h-10"></canvas>
+                  <div class="mt-1.5 font-mono text-[9.5px] text-mist">threshold 600 με</div>
+                </div>
+
+                <div class="sensor-tile rounded-lg border border-line bg-ink p-3.5" data-sensor="vib">
+                  <div class="flex items-center justify-between">
+                    <span class="font-mono text-[10px] tracking-wider text-mist">VIBRATION</span>
+                    <span class="status-pill rounded-full border border-mint/30 bg-mint/[0.07] px-2 py-0.5 font-mono text-[9px] text-mint">NOMINAL</span>
+                  </div>
+                  <div class="mt-2.5 flex items-baseline gap-1.5">
+                    <span class="value font-mono text-xl font-medium text-fog">--</span>
+                    <span class="font-mono text-[11px] text-mist">g</span>
+                  </div>
+                  <canvas class="spark mt-2 h-10"></canvas>
+                  <div class="mt-1.5 font-mono text-[9.5px] text-mist">threshold 1.00 g</div>
+                </div>
+
+                <div class="sensor-tile rounded-lg border border-line bg-ink p-3.5" data-sensor="impact">
+                  <div class="flex items-center justify-between">
+                    <span class="font-mono text-[10px] tracking-wider text-mist">IMPACT</span>
+                    <span class="status-pill rounded-full border border-mint/30 bg-mint/[0.07] px-2 py-0.5 font-mono text-[9px] text-mint">NOMINAL</span>
+                  </div>
+                  <div class="mt-2.5 flex items-baseline gap-1.5">
+                    <span class="value font-mono text-xl font-medium text-fog">--</span>
+                    <span class="font-mono text-[11px] text-mist">mV</span>
+                  </div>
+                  <canvas class="spark mt-2 h-10"></canvas>
+                  <div class="mt-1.5 font-mono text-[9.5px] text-mist">threshold 200 mV</div>
+                </div>
+
+                <div class="sensor-tile rounded-lg border border-line bg-ink p-3.5" data-sensor="disp">
+                  <div class="flex items-center justify-between">
+                    <span class="font-mono text-[10px] tracking-wider text-mist">DISPLACEMENT</span>
+                    <span class="status-pill rounded-full border border-mint/30 bg-mint/[0.07] px-2 py-0.5 font-mono text-[9px] text-mint">NOMINAL</span>
+                  </div>
+                  <div class="mt-2.5 flex items-baseline gap-1.5">
+                    <span class="value font-mono text-xl font-medium text-fog">--</span>
+                    <span class="font-mono text-[11px] text-mist">mm</span>
+                  </div>
+                  <canvas class="spark mt-2 h-10"></canvas>
+                  <div class="mt-1.5 font-mono text-[9.5px] text-mist">threshold 8.0 mm</div>
+                </div>
+
+                <div class="sensor-tile rounded-lg border border-line bg-ink p-3.5" data-sensor="temp">
+                  <div class="flex items-center justify-between">
+                    <span class="font-mono text-[10px] tracking-wider text-mist">TEMPERATURE</span>
+                    <span class="status-pill rounded-full border border-mint/30 bg-mint/[0.07] px-2 py-0.5 font-mono text-[9px] text-mint">NOMINAL</span>
+                  </div>
+                  <div class="mt-2.5 flex items-baseline gap-1.5">
+                    <span class="value font-mono text-xl font-medium text-fog">--</span>
+                    <span class="font-mono text-[11px] text-mist">°C</span>
+                  </div>
+                  <canvas class="spark mt-2 h-10"></canvas>
+                  <div class="mt-1.5 font-mono text-[9.5px] text-mist">threshold 60 °C</div>
+                </div>
+
+                <div class="flex flex-col justify-between rounded-lg border border-dashed border-line bg-transparent p-3.5">
+                  <div>
+                    <div class="font-mono text-[10px] tracking-wider text-mist">NODE_01</div>
+                    <div class="mt-2 font-mono text-[12px] leading-relaxed text-fog">BRIDGE_07 · SPAN_B<br/>JOINT_12 · PIER_03</div>
+                  </div>
+                  <button id="simulate-btn"
+                          class="mt-3 inline-flex items-center justify-center gap-2 rounded-md border border-amber-400/40 bg-amber-400/[0.08] px-3 py-2 font-mono text-[11px] text-amber-400 transition-colors hover:bg-amber-400/[0.15]">
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/></svg>
+                    SIMULATE ANOMALY
+                  </button>
+                </div>
+              </div>
+
+              <!-- alert feed -->
+              <div class="flex flex-col gap-4">
+                <div class="flex flex-1 flex-col rounded-lg border border-line bg-ink">
+                  <div class="flex items-center justify-between border-b border-line px-4 py-3">
+                    <span class="font-mono text-[11px] tracking-wider text-mist">ALERT FEED</span>
+                    <span id="alert-count" class="font-mono text-[11px] text-mist">0 events</span>
+                  </div>
+                  <div id="alert-feed" class="feed h-64 space-y-2.5 overflow-y-auto p-3.5 lg:h-auto lg:flex-1"></div>
+                </div>
+
+                <div class="rounded-lg border border-line bg-ink p-4 font-mono text-[11px] leading-relaxed text-mist">
+                  <div class="mb-2 text-[10px] tracking-wider text-mist">SYSTEM</div>
+                  <div class="flex justify-between py-1"><span>firmware</span><span class="text-fog">main.ino v0.3</span></div>
+                  <div class="flex justify-between py-1"><span>uplink</span><span class="text-mint">MQTT · connected</span></div>
+                  <div class="flex justify-between py-1"><span>cloud</span><span class="text-fog">Firebase / ThingsBoard / Blynk</span></div>
+                  <div class="flex justify-between py-1"><span>local alarm</span><span class="text-fog">buzzer + LED · armed</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="mt-3 text-center font-mono text-[11px] text-mist">
+            Simulated telemetry — wire up a real ESP32 node and this panel renders its live readings.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= STATS -->
+    <section class="border-b border-line bg-panel">
+      <div class="mx-auto grid max-w-6xl grid-cols-2 divide-x divide-line lg:grid-cols-4">
+        <div class="reveal px-4 py-8 text-center sm:py-10">
+          <div class="font-display text-3xl font-semibold text-mint">5</div>
+          <div class="mt-2 font-mono text-[11px] text-mist">sensing modalities</div>
+        </div>
+        <div class="reveal px-4 py-8 text-center sm:py-10">
+          <div class="font-display text-3xl font-semibold text-mint">24/7</div>
+          <div class="mt-2 font-mono text-[11px] text-mist">continuous sensing</div>
+        </div>
+        <div class="reveal px-4 py-8 text-center sm:py-10">
+          <div class="font-display text-3xl font-semibold text-mint">₹2.6–4.3k</div>
+          <div class="mt-2 font-mono text-[11px] text-mist">prototype build cost</div>
+        </div>
+        <div class="reveal px-4 py-8 text-center sm:py-10">
+          <div class="font-display text-3xl font-semibold text-mint">3</div>
+          <div class="mt-2 font-mono text-[11px] text-mist">cloud dashboard options</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= ABOUT -->
+    <section id="about" class="scroll-mt-24 border-b border-line py-24">
+      <div class="mx-auto grid max-w-6xl items-center gap-14 px-5 sm:px-8 lg:grid-cols-2">
+        <div class="reveal">
+          <span class="font-mono text-xs tracking-[0.15em] text-mint">00 · THE PROBLEM</span>
+          <h2 class="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+            Visible damage means<br />the warning came too late
+          </h2>
+          <p class="mt-5 text-[15px] leading-relaxed text-mist">
+            Cracks, tilting and excessive vibration go unnoticed between manual inspections — and by the
+            time damage is visible, repair costs and safety risks have already multiplied.
+          </p>
+          <p class="mt-4 text-[15px] leading-relaxed text-mist">
+            SHM replaces periodic inspection with <span class="text-fog">continuous sensing</span>: low-cost sensors
+            mounted directly on the structure feed an ESP32, which compares every reading against calibrated
+            thresholds. The moment something abnormal happens — before it becomes a visible failure — an alert
+            carrying the <span class="text-fog">exact sensor location</span> is pushed to the cloud and relayed to the
+            admin via app, SMS or email.
+          </p>
+          <ul class="mt-7 space-y-3.5">
+            <li class="flex items-start gap-3 text-sm text-fog">
+              <span class="mt-0.5 font-mono text-mint">✓</span>
+              On-device threshold checks — no cloud round-trip needed to detect a breach
+            </li>
+            <li class="flex items-start gap-3 text-sm text-fog">
+              <span class="mt-0.5 font-mono text-mint">✓</span>
+              Instant local alarm (buzzer + LED) plus remote admin notification
+            </li>
+            <li class="flex items-start gap-3 text-sm text-fog">
+              <span class="mt-0.5 font-mono text-mint">✓</span>
+              Multi-node ready, with historical data logging for trend analysis
+            </li>
+          </ul>
+        </div>
+
+        <div class="reveal">
+          <div class="overflow-hidden rounded-xl border border-line bg-panel">
+            <div class="flex items-center justify-between border-b border-line bg-panel2 px-4 py-2.5">
+              <span class="font-mono text-[11px] text-mist">firmware/main.ino — threshold gate</span>
+              <span class="flex gap-1.5">
+                <span class="h-2 w-2 rounded-full bg-danger/70"></span>
+                <span class="h-2 w-2 rounded-full bg-amber-400/70"></span>
+                <span class="h-2 w-2 rounded-full bg-mint/70"></span>
+              </span>
+            </div>
+            <pre class="overflow-x-auto p-5 font-mono text-[12px] leading-[1.8] text-mist"><code><span class="text-mist">// every reading is checked before it leaves the node</span>
+<span class="text-amber-400">float</span> vib = adxl.readG();          <span class="text-mist">// m/s² scaled to g</span>
+<span class="text-amber-400">float</span> strain = hx.readUnits();    <span class="text-mist">// load-cell units</span>
+
+<span class="text-amber-400">if</span> (vib &gt; VIB_THRESHOLD) {
+  digitalWrite(BUZZER, HIGH);     <span class="text-mist">// local alarm</span>
+  digitalWrite(LED, HIGH);
+  publishAlert(<span class="text-mint">"VIBRATION"</span>, NODE_ID);
+}
+
+<span class="text-amber-400">if</span> (strain &gt; STRAIN_THRESHOLD) {
+  publishAlert(<span class="text-mint">"STRAIN"</span>, NODE_ID);
+}</code></pre>
+            <div class="border-t border-line px-5 py-3 font-mono text-[11px] text-mist">
+              publishAlert() → MQTT/HTTP → cloud → dashboard + app/SMS/email
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= SENSORS -->
+    <section id="sensors" class="scroll-mt-24 border-b border-line py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <span class="font-mono text-xs tracking-[0.15em] text-mint">01 · SENSING LAYER</span>
+          <h2 class="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+            Five signals, one picture of structural health
+          </h2>
+          <p class="mt-4 text-[15px] leading-relaxed text-mist">
+            Each node fuses strain, motion, impact, distance and temperature — so a threshold breach is
+            corroborated across sensors before an alert ever fires.
+          </p>
+        </div>
+
+        <div class="mt-12 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+          <div class="reveal group bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="flex items-center justify-between">
+              <svg class="h-5 w-5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.5-4 4.5-4 7 0s4.5 4 7 0 4.5-4 7 0M2 18c2.5-4 4.5-4 7 0s4.5 4 7 0 4.5-4 7 0M2 6c2.5-4 4.5-4 7 0s4.5 4 7 0 4.5-4 7 0"/></svg>
+              <span class="font-mono text-[10px] text-mist">00 / STRAIN</span>
+            </div>
+            <h3 class="mt-4 font-display text-[17px] font-medium">Deformation tracking</h3>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              Strain gauge + HX711 amplifier catches micro-deformation in load-bearing members before cracks become visible.
+            </p>
+          </div>
+
+          <div class="reveal group bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="flex items-center justify-between">
+              <svg class="h-5 w-5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.5-7 4 14 2.5-7H21"/></svg>
+              <span class="font-mono text-[10px] text-mist">01 / VIBRATION</span>
+            </div>
+            <h3 class="mt-4 font-display text-[17px] font-medium">Tilt & oscillation</h3>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              ADXL345 / MPU6050 accelerometers read abnormal vibration patterns and sustained tilt drift.
+            </p>
+          </div>
+
+          <div class="reveal group bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="flex items-center justify-between">
+              <svg class="h-5 w-5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/></svg>
+              <span class="font-mono text-[10px] text-mist">02 / IMPACT</span>
+            </div>
+            <h3 class="mt-4 font-display text-[17px] font-medium">Sudden shock events</h3>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              Piezoelectric sensors register collision or impact events the instant they happen — not on the next inspection cycle.
+            </p>
+          </div>
+
+          <div class="reveal group bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="flex items-center justify-between">
+              <svg class="h-5 w-5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v14M8 3H4m4 0h4M8 17h2m-4 4h4M16 7v14m0-14h-4m4 0h4m-4 10h2m-4 4h4"/></svg>
+              <span class="font-mono text-[10px] text-mist">03 / DISPLACEMENT</span>
+            </div>
+            <h3 class="mt-4 font-display text-[17px] font-medium">Positional drift</h3>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              HC-SR04 ultrasonic ranging tracks structural movement relative to a fixed reference point.
+            </p>
+          </div>
+
+          <div class="reveal group bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="flex items-center justify-between">
+              <svg class="h-5 w-5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4a2 2 0 1 1 4 0c0 5-4 7-4 7s-4-2-4-7a2 2 0 1 1 4 0zM10 16c0-3 2-4 4-4s4 1 4 4M5 20c0-2 1.5-3.5 3.5-3.5"/></svg>
+              <span class="font-mono text-[10px] text-mist">04 / TEMPERATURE</span>
+            </div>
+            <h3 class="mt-4 font-display text-[17px] font-medium">Thermal compensation</h3>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              DS18B20 readings correct for thermal expansion, so a hot afternoon never gets mistaken for a defect.
+            </p>
+          </div>
+
+          <div class="reveal group bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="flex items-center justify-between">
+              <svg class="h-5 w-5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span class="font-mono text-[10px] text-mist">05 / LOCATION</span>
+            </div>
+            <h3 class="mt-4 font-display text-[17px] font-medium">Sensor mapping</h3>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              Every alert carries the exact node ID, so admins know which span, floor or joint needs attention.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= PIPELINE -->
+    <section id="pipeline" class="scroll-mt-24 border-b border-line py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <span class="font-mono text-xs tracking-[0.15em] text-mint">02 · DATA PATH</span>
+          <h2 class="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+            From vibration to notification, in one pipeline
+          </h2>
+          <p class="mt-4 text-[15px] leading-relaxed text-mist">Sensor to admin, with no manual step in between.</p>
+        </div>
+
+        <div class="reveal mt-12 flex flex-col items-stretch gap-0 lg:flex-row lg:items-center">
+          <div class="flex-1 rounded-lg border border-line bg-panel p-5">
+            <div class="font-mono text-[11px] text-amber-400">01</div>
+            <h4 class="mt-2 font-display text-[15px] font-medium">Sensors</h4>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-mist">Continuous multi-modal read at the structure.</p>
+          </div>
+          <div class="py-2 text-center font-mono text-mist lg:px-2.5 lg:py-0">→</div>
+          <div class="flex-1 rounded-lg border border-line bg-panel p-5">
+            <div class="font-mono text-[11px] text-amber-400">02</div>
+            <h4 class="mt-2 font-display text-[15px] font-medium">ESP32</h4>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-mist">On-device threshold checks, local buzzer + LED.</p>
+          </div>
+          <div class="py-2 text-center font-mono text-mist lg:px-2.5 lg:py-0">→</div>
+          <div class="flex-1 rounded-lg border border-line bg-panel p-5">
+            <div class="font-mono text-[11px] text-amber-400">03</div>
+            <h4 class="mt-2 font-display text-[15px] font-medium">Wi-Fi / MQTT</h4>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-mist">Readings pushed to the cloud in real time.</p>
+          </div>
+          <div class="py-2 text-center font-mono text-mist lg:px-2.5 lg:py-0">→</div>
+          <div class="flex-1 rounded-lg border border-line bg-panel p-5">
+            <div class="font-mono text-[11px] text-amber-400">04</div>
+            <h4 class="mt-2 font-display text-[15px] font-medium">Cloud server</h4>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-mist">Firebase / ThingsBoard / Blynk aggregation.</p>
+          </div>
+          <div class="py-2 text-center font-mono text-mist lg:px-2.5 lg:py-0">→</div>
+          <div class="flex-1 rounded-lg border border-line bg-panel p-5">
+            <div class="font-mono text-[11px] text-amber-400">05</div>
+            <h4 class="mt-2 font-display text-[15px] font-medium">Dashboard</h4>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-mist">Live graphs, history, node map.</p>
+          </div>
+          <div class="py-2 text-center font-mono text-mist lg:px-2.5 lg:py-0">→</div>
+          <div class="flex-1 rounded-lg border border-mint/30 bg-mint/[0.04] p-5">
+            <div class="font-mono text-[11px] text-mint">06</div>
+            <h4 class="mt-2 font-display text-[15px] font-medium text-mint">Admin alert</h4>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-mist">App, SMS or email — with the node location.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= STACK -->
+    <section id="stack" class="scroll-mt-24 border-b border-line py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <span class="font-mono text-xs tracking-[0.15em] text-mint">03 · BUILT WITH</span>
+          <h2 class="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+            A stack sized for a prototype, shaped for production
+          </h2>
+          <p class="mt-4 text-[15px] leading-relaxed text-mist">
+            Cheap to build on a bench today — every layer has a clear industrial-grade upgrade path.
+          </p>
+        </div>
+
+        <div class="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div class="reveal rounded-xl border border-line bg-panel p-6">
+            <h4 class="font-mono text-[11px] tracking-wider text-amber-400">HARDWARE</h4>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">ESP32</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">HX711</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">ADXL345 / MPU6050</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">Piezo</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">HC-SR04</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">DS18B20</span>
+            </div>
+          </div>
+          <div class="reveal rounded-xl border border-line bg-panel p-6">
+            <h4 class="font-mono text-[11px] tracking-wider text-amber-400">FIRMWARE</h4>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">Arduino / C++</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">main.ino</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">OneWire</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">DallasTemp</span>
+            </div>
+          </div>
+          <div class="reveal rounded-xl border border-line bg-panel p-6">
+            <h4 class="font-mono text-[11px] tracking-wider text-amber-400">CONNECTIVITY</h4>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">Wi-Fi</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">MQTT</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">HTTP</span>
+            </div>
+          </div>
+          <div class="reveal rounded-xl border border-line bg-panel p-6">
+            <h4 class="font-mono text-[11px] tracking-wider text-amber-400">CLOUD & ALERTS</h4>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">Firebase</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">ThingsBoard</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">Blynk IoT</span>
+              <span class="rounded-full border border-line bg-ink px-3 py-1.5 font-mono text-[12px] text-fog">App / SMS / Email</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= GET STARTED -->
+    <section id="start" class="scroll-mt-24 border-b border-line py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <span class="font-mono text-xs tracking-[0.15em] text-mint">04 · GET STARTED</span>
+          <h2 class="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+            Three steps to your first live reading
+          </h2>
+        </div>
+
+        <div class="mt-12 grid gap-5 lg:grid-cols-3">
+          <div class="reveal rounded-xl border border-line bg-panel p-7">
+            <div class="font-mono text-4xl font-semibold text-mint/25">01</div>
+            <h4 class="mt-4 font-display text-[16px] font-medium">Flash the firmware</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              Open <span class="font-mono text-fog">firmware/main.ino</span> in the Arduino IDE, install the HX711, accelerometer and
+              OneWire/DallasTemperature libraries, select your ESP32 board and upload.
+            </p>
+          </div>
+          <div class="reveal rounded-xl border border-line bg-panel p-7">
+            <div class="font-mono text-4xl font-semibold text-mint/25">02</div>
+            <h4 class="mt-4 font-display text-[16px] font-medium">Wire up the sensors</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              Connect at least one sensor — the strain gauge is the fastest to test. Full wiring notes and the
+              bill of materials live in <span class="font-mono text-fog">hardware/BOM.md</span>.
+            </p>
+          </div>
+          <div class="reveal rounded-xl border border-line bg-panel p-7">
+            <div class="font-mono text-4xl font-semibold text-mint/25">03</div>
+            <h4 class="mt-4 font-display text-[16px] font-medium">Connect & monitor</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">
+              Join Wi-Fi, point the node at your Firebase / ThingsBoard / Blynk endpoint — and alerts, history
+              and node mapping switch on the moment data arrives.
+            </p>
+          </div>
+        </div>
+
+        <div class="reveal mt-8 flex flex-col items-start justify-between gap-4 rounded-xl border border-mint/25 bg-mint/[0.04] p-6 sm:flex-row sm:items-center">
+          <div class="font-mono text-[12.5px] leading-relaxed text-mist">
+            <span class="text-mint">PROTOTYPE BOM</span> · ESP32, 5 sensor modules, OLED, battery, misc →
+            <span class="text-fog">₹2,600 – ₹4,300 total</span>
+          </div>
+          <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring/blob/main/hardware/BOM.md" target="_blank" rel="noopener"
+             class="shrink-0 rounded-md border border-mint/40 px-4 py-2 font-mono text-[12px] text-mint transition-colors hover:bg-mint/10">
+            open BOM →
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= ROADMAP -->
+    <section id="roadmap" class="scroll-mt-24 border-b border-line py-24">
+      <div class="mx-auto max-w-6xl px-5 sm:px-8">
+        <div class="reveal max-w-2xl">
+          <span class="font-mono text-xs tracking-[0.15em] text-mint">05 · WHAT'S NEXT</span>
+          <h2 class="mt-4 font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+            From threshold alerts to predictive maintenance
+          </h2>
+          <p class="mt-4 text-[15px] leading-relaxed text-mist">
+            The current build catches breaches. The roadmap is about catching them earlier.
+          </p>
+        </div>
+
+        <div class="mt-12 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+          <div class="reveal bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="font-mono text-xs text-mint">→</div>
+            <h4 class="mt-3 font-display text-[16px] font-medium">AI anomaly detection</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">Learn a structure's normal signature instead of relying on fixed thresholds.</p>
+          </div>
+          <div class="reveal bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="font-mono text-xs text-mint">→</div>
+            <h4 class="mt-3 font-display text-[16px] font-medium">Crack severity estimation</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">Move from binary alerts to a graded severity score.</p>
+          </div>
+          <div class="reveal bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="font-mono text-xs text-mint">→</div>
+            <h4 class="mt-3 font-display text-[16px] font-medium">Multi-node sensor mapping</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">Full-structure coverage with many nodes reporting into one dashboard.</p>
+          </div>
+          <div class="reveal bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="font-mono text-xs text-mint">→</div>
+            <h4 class="mt-3 font-display text-[16px] font-medium">SMS / WhatsApp alerts</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">Push notifications beyond app and email, straight to the admin's phone.</p>
+          </div>
+          <div class="reveal bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="font-mono text-xs text-mint">→</div>
+            <h4 class="mt-3 font-display text-[16px] font-medium">Battery health monitoring</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">Track node power so a dead battery never silently ends monitoring.</p>
+          </div>
+          <div class="reveal bg-panel p-7 transition-colors hover:bg-panel2">
+            <div class="font-mono text-xs text-mint">→</div>
+            <h4 class="mt-3 font-display text-[16px] font-medium">Industrial-grade sensors</h4>
+            <p class="mt-2 text-[13.5px] leading-relaxed text-mist">Upgrade path to FBG, acoustic emission and LiDAR for high-stakes structures.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= CTA -->
+    <section class="border-b border-line bg-gradient-to-b from-ink to-panel py-24 text-center">
+      <div class="reveal mx-auto max-w-2xl px-5 sm:px-8">
+        <h2 class="font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
+          Read the code, flash an ESP32,<br />watch it work
+        </h2>
+        <p class="mt-4 text-[15px] leading-relaxed text-mist">
+          Full source, wiring notes and dashboard setup guides are on GitHub — MIT licensed.
+        </p>
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+          <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring" target="_blank" rel="noopener"
+             class="inline-flex items-center gap-2 rounded-md bg-mint px-6 py-3 text-sm font-semibold text-[#04231D] transition-transform hover:-translate-y-0.5">
+            github.com/Pragyan2428/Structural-Health-Monitoring
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================= FOOTER -->
+    <footer class="py-10">
+      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-5 px-5 sm:flex-row sm:px-8">
+        <div class="flex items-center gap-2.5">
+          <span class="flex h-7 w-7 items-center justify-center rounded-md bg-mint/10 ring-1 ring-mint/40">
+            <svg class="h-3.5 w-3.5 text-mint" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 L20 5.5 V11 C20 16.5 16.6 19.8 12 22 C7.4 19.8 4 16.5 4 11 V5.5 Z"/></svg>
+          </span>
+          <span class="font-display text-sm font-semibold">SHM — Structural Health Monitoring</span>
+        </div>
+        <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-mono text-[11.5px] text-mist">
+          <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring" target="_blank" rel="noopener" class="hover:text-fog">GitHub</a>
+          <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring/blob/main/README.md" target="_blank" rel="noopener" class="hover:text-fog">README</a>
+          <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring/blob/main/firmware/main.ino" target="_blank" rel="noopener" class="hover:text-fog">firmware</a>
+          <a href="https://github.com/Pragyan2428/Structural-Health-Monitoring/blob/main/hardware/BOM.md" target="_blank" rel="noopener" class="hover:text-fog">BOM</a>
+          <span class="text-line">|</span>
+          <span>ESP32 · Sensors · Cloud</span>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- toasts -->
+  <div id="toasts" class="fixed bottom-5 right-5 z-[60] flex w-[calc(100%-2.5rem)] max-w-sm flex-col gap-3"></div>
+
+  <script>
+    /* ================================================================
+       Live demo simulation — sensor state, sparklines, alert feed
+       ================================================================ */
+    const SENSORS = [
+      { key: 'strain', name: 'STRAIN',       unit: 'με',  base: 342,  noise: 16,   thresh: 600, decimals: 0, color: '#4FE0C8' },
+      { key: 'vib',    name: 'VIBRATION',    unit: 'g',   base: 0.33, noise: 0.07, thresh: 1.0,  decimals: 2, color: '#4FE0C8' },
+      { key: 'impact', name: 'IMPACT',       unit: 'mV',  base: 38,   noise: 11,   thresh: 200, decimals: 0, color: '#4FE0C8' },
+      { key: 'disp',   name: 'DISPLACEMENT', unit: 'mm',  base: 4.82, noise: 0.22, thresh: 8.0,  decimals: 2, color: '#4FE0C8' },
+      { key: 'temp',   name: 'TEMPERATURE',  unit: '°C',  base: 29.6, noise: 0.5,  thresh: 60,  decimals: 1, color: '#4FE0C8' },
+    ];
+
+    const state = {};
+    const HISTORY_LEN = 40;
+
+    function valueFor(s) {
+      if (s.key === 'vib' && s.alerting) return 1.24;             // anomaly value
+      return Math.max(0, s.base + (Math.random() * 2 - 1) * s.noise);
+    }
+
+    function drawSpark(s) {
+      const c = s.canvas;
+      if (!c || c.clientWidth === 0) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = c.clientWidth, h = c.clientHeight;
+      if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      const ctx = c.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const hist = s.history;
+      const pad = 3;
+      const min = Math.min(...hist) * 0.92, max = Math.max(...hist) * 1.08;
+      const span = Math.max(max - min, 0.001);
+
+      // threshold line (amber dashed)
+      const ty = h - pad - ((s.thresh - min) / span) * (h - pad * 2);
+      ctx.strokeStyle = 'rgba(255,178,56,0.55)';
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(w, ty); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // history path
+      ctx.strokeStyle = s.alerting ? '#FF6B6B' : s.color;
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      hist.forEach((v, i) => {
+        const x = (i / (HISTORY_LEN - 1)) * (w - pad * 2) + pad;
+        const y = h - pad - ((v - min) / span) * (h - pad * 2);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // last point dot
+      const lx = (hist.length - 1) / (HISTORY_LEN - 1) * (w - pad * 2) + pad;
+      const ly = h - pad - ((hist[hist.length - 1] - min) / span) * (h - pad * 2);
+      ctx.fillStyle = s.alerting ? '#FF6B6B' : s.color;
+      ctx.beginPath(); ctx.arc(lx, ly, 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function setTileStatus(s, alerting) {
+      s.alerting = alerting;
+      const tile = s.tile;
+      const pill = tile.querySelector('.status-pill');
+      if (alerting) {
+        tile.classList.add('border-danger/50');
+        tile.classList.remove('border-line');
+        pill.textContent = 'ALERT';
+        pill.className = 'status-pill rounded-full border border-danger/50 bg-danger/[0.1] px-2 py-0.5 font-mono text-[9px] text-danger';
+      } else {
+        tile.classList.remove('border-danger/50');
+        tile.classList.add('border-line');
+        pill.textContent = 'NOMINAL';
+        pill.className = 'status-pill rounded-full border border-mint/30 bg-mint/[0.07] px-2 py-0.5 font-mono text-[9px] text-mint';
+      }
+    }
+
+    function update() {
+      SENSORS.forEach(s => {
+        const v = valueFor(s);
+        s.history.push(v);
+        if (s.history.length > HISTORY_LEN) s.history.shift();
+        s.valueEl.textContent = v.toFixed(s.decimals);
+        drawSpark(s);
+      });
+      document.getElementById('sync-time').textContent =
+        new Date().toLocaleTimeString('en-GB', { hour12: false });
+    }
+
+    /* ---------- alert feed ---------- */
+    const feed = document.getElementById('alert-feed');
+    const alertCount = document.getElementById('alert-count');
+    let eventCount = 0;
+
+    function addEvent(type, text, time) {
+      eventCount++;
+      alertCount.textContent = eventCount + ' event' + (eventCount === 1 ? '' : 's');
+      const types = {
+        ANOMALY: { cls: 'border-danger/40 bg-danger/[0.07]', tag: 'text-danger', dot: 'bg-danger' },
+        WARN:    { cls: 'border-amber-400/30 bg-amber-400/[0.05]', tag: 'text-amber-400', dot: 'bg-amber-400' },
+        SYNC:    { cls: 'border-mint/25 bg-mint/[0.05]', tag: 'text-mint', dot: 'bg-mint' },
+        NOMINAL: { cls: 'border-line bg-ink', tag: 'text-mist', dot: 'bg-mist' },
+      };
+      const t = types[type] || types.NOMINAL;
+      const el = document.createElement('div');
+      el.className = 'rounded-md border px-3 py-2.5 font-mono text-[10.5px] leading-relaxed ' + t.cls;
+      el.innerHTML =
+        '<div class="flex items-center gap-2 ' + t.tag + '"><span class="h-1.5 w-1.5 rounded-full ' + t.dot + '"></span>' +
+        type + '<span class="ml-auto text-mist">' + time + '</span></div>' +
+        '<div class="mt-1 text-fog/90">' + text + '</div>';
+      feed.prepend(el);
+    }
+
+    /* ---------- toasts ---------- */
+    function toast(title, body) {
+      const box = document.getElementById('toasts');
+      const el = document.createElement('div');
+      el.className = 'toast-in rounded-lg border border-danger/50 bg-[#1A1010]/95 p-4 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8)] backdrop-blur';
+      el.innerHTML =
+        '<div class="flex items-start gap-3">' +
+        '<span class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-danger/15">' +
+        '<svg class="h-4 w-4 text-danger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>' +
+        '<div class="flex-1">' +
+        '<div class="font-mono text-[11px] font-semibold tracking-wide text-danger">' + title + '</div>' +
+        '<div class="mt-1 font-mono text-[11px] leading-relaxed text-fog/85">' + body + '</div>' +
+        '</div></div>';
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .4s'; }, 5200);
+      setTimeout(() => el.remove(), 5650);
+    }
+
+    /* ---------- anomaly simulation ---------- */
+    const vib = SENSORS.find(s => s.key === 'vib');
+    let simBusy = false;
+    document.getElementById('simulate-btn').addEventListener('click', () => {
+      if (simBusy) return;
+      simBusy = true;
+      const t = new Date().toLocaleTimeString('en-GB', { hour12: false });
+      addEvent('ANOMALY', 'VIBRATION 1.24 g &gt; 1.00 g @ NODE_01 · BRIDGE_07/SPAN_B — alert dispatched to admin (app + SMS + email)', t);
+      toast('ANOMALY DETECTED', 'VIBRATION 1.24 g on NODE_01 · BRIDGE_07/SPAN_B. Admin notified via app + SMS + email.');
+      setTileStatus(vib, true);
+      update();
+      setTimeout(() => {
+        setTileStatus(vib, false);
+        addEvent('NOMINAL', 'VIBRATION back to 0.36 g — readings inside threshold, monitoring resumed.', new Date().toLocaleTimeString('en-GB', { hour12: false }));
+        simBusy = false;
+      }, 6000);
+    });
+
+    /* ---------- init ---------- */
+    document.addEventListener('DOMContentLoaded', () => {
+      SENSORS.forEach(s => {
+        s.tile = document.querySelector('.sensor-tile[data-sensor="' + s.key + '"]');
+        s.valueEl = s.tile.querySelector('.value');
+        s.canvas = s.tile.querySelector('canvas.spark');
+        s.history = [];
+        for (let i = 0; i < HISTORY_LEN; i++) s.history.push(valueFor(s));
+        s.alerting = false;
+      });
+
+      // seed the feed
+      addEvent('NOMINAL', 'Temperature drift compensated (DS18B20) — thermal expansion correction applied.', '14:22:07');
+      addEvent('SYNC', 'Telemetry batch pushed — 24 readings stored to cloud history.', '13:58:41');
+      addEvent('WARN', 'Vibration spike 0.82 g (below 1.00 g threshold) — no alert raised.', '13:58:39');
+
+      update();
+      setInterval(update, 2000);
+      window.addEventListener('resize', () => SENSORS.forEach(drawSpark));
+
+      /* mobile menu */
+      const btn = document.getElementById('menu-btn');
+      const menu = document.getElementById('mobile-menu');
+      const iconOpen = document.getElementById('menu-icon-open');
+      const iconClose = document.getElementById('menu-icon-close');
+      btn.addEventListener('click', () => {
+        const open = menu.classList.toggle('hidden');
+        iconOpen.classList.toggle('hidden', !open);
+        iconClose.classList.toggle('hidden', open);
+      });
+      document.querySelectorAll('.mobile-link').forEach(a =>
+        a.addEventListener('click', () => {
+          menu.classList.add('hidden');
+          iconOpen.classList.remove('hidden');
+          iconClose.classList.add('hidden');
+        })
+      );
+
+      /* scroll reveal */
+      const io = new IntersectionObserver(entries => {
+        entries.forEach(e => {
+          if (e.isIntersecting) { e.target.classList.add('on'); io.unobserve(e.target); }
+        });
+      }, { threshold: 0.12 });
+      document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+    });
+  </script>
+</body>
+</html>
